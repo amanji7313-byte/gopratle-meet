@@ -3,8 +3,7 @@ import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { ZegoUIKitPrebuilt } from "@zegocloud/zego-uikit-prebuilt";
 import axios from "axios";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:5000";
-
+const API = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
 
 export default function Room() {
   const { roomId } = useParams();
@@ -13,38 +12,66 @@ export default function Room() {
   const userName = params.get("name") || "Guest";
 
   const containerRef = useRef(null);
+  const zpRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
   const [copied, setCopied] = useState(false);
+  const [videoError, setVideoError] = useState("");
 
   useEffect(() => {
+    if (!roomId) return;
     axios
       .get(`${API}/api/messages/${roomId}`)
-      .then((res) => setMessages(res.data))
+      .then((res) => setMessages(Array.isArray(res.data) ? res.data : []))
       .catch(() => {});
+  }, [roomId]);
 
+  useEffect(() => {
     const appId = Number(import.meta.env.VITE_ZEGO_APP_ID);
     const serverSecret = import.meta.env.VITE_ZEGO_SERVER_SECRET;
-    if (!appId || !serverSecret || !containerRef.current) return;
 
-    const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
-      appId,
-      serverSecret,
-      roomId,
-      Date.now().toString(),
-      userName
-    );
+    if (!appId || !serverSecret) {
+      setVideoError("Missing VITE_ZEGO_APP_ID or VITE_ZEGO_SERVER_SECRET in Vercel env.");
+      return;
+    }
+    if (!containerRef.current) return;
 
-    const zp = ZegoUIKitPrebuilt.create(kitToken);
-    zp.joinRoom({
-      container: containerRef.current,
-      scenario: { mode: ZegoUIKitPrebuilt.OneONoneCall },
-      showPreJoinView: false,
-      onLeaveRoom: () => navigate("/"),
-    });
+    let mounted = true;
+    const userId = `${userName.replace(/\W+/g, "_")}_${Math.random().toString(36).slice(2, 8)}`;
 
-    return () => zp.destroy();
-  }, [roomId, userName, navigate]);
+    try {
+      const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
+        appId,
+        serverSecret,
+        roomId,
+        userId,
+        userName
+      );
+
+      const zp = ZegoUIKitPrebuilt.create(kitToken);
+      zpRef.current = zp;
+
+      zp.joinRoom({
+        container: containerRef.current,
+        scenario: { mode: ZegoUIKitPrebuilt.OneONoneCall },
+        showPreJoinView: false,
+        onLeaveRoom: () => {
+          if (mounted) navigate("/");
+        },
+      });
+      setVideoError("");
+    } catch (err) {
+      setVideoError(err?.message || "Failed to initialize video room.");
+    }
+
+    return () => {
+      mounted = false;
+      if (zpRef.current) {
+        zpRef.current.destroy();
+        zpRef.current = null;
+      }
+    };
+  }, [roomId, userName]);
 
   const sendMessage = async (e) => {
     e.preventDefault();
@@ -66,7 +93,7 @@ export default function Room() {
 
   return (
     <div style={{ display: "flex", height: "100vh", fontFamily: "sans-serif" }}>
-      <div style={{ flex: 3, position: "relative" }}>
+      <div style={{ flex: 3, position: "relative", background: "#111" }}>
         <button
           onClick={copyLink}
           style={{
@@ -80,7 +107,14 @@ export default function Room() {
         >
           {copied ? "Copied!" : "Copy Invite Link"}
         </button>
-        <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+
+        {videoError ? (
+          <div style={{ color: "#ff6b6b", padding: 24, paddingTop: 60 }}>
+            {videoError}
+          </div>
+        ) : (
+          <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+        )}
       </div>
 
       <div
